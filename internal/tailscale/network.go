@@ -86,12 +86,22 @@ func offersDiscoveryRedirect(config Config, info *runtimehost.HostInfo) bool {
 	return true
 }
 
-func connectedStatus(info *runtimehost.HostInfo, st *ipnstate.Status) (*pluginv1.NetworkAccessStatus, error) {
+func connectedStatus(config Config, info *runtimehost.HostInfo, st *ipnstate.Status) (*pluginv1.NetworkAccessStatus, error) {
 	if st.Self == nil || st.CurrentTailnet == nil || !st.CurrentTailnet.MagicDNSEnabled {
-		return nil, &PublicError{"enable MagicDNS in the Tailscale admin console"}
+		return nil, &PublicError{"enable MagicDNS on the selected control server"}
 	}
 	hostname := strings.TrimSuffix(st.Self.DNSName, ".")
-	if hostname == "" || !slices.Contains(st.CertDomains, hostname) {
+	if hostname == "" {
+		return nil, &PublicError{"the control server did not assign a MagicDNS hostname"}
+	}
+	if config.suppliedCertificate() {
+		if err := validateCertificate(config.certificate, hostname); err != nil {
+			return nil, err
+		}
+	} else if !slices.Contains(st.CertDomains, hostname) {
+		if config.ControlServerType == ControlHeadscale {
+			return nil, &PublicError{"automatic node certificates are unavailable; enable them in Headscale or select supplied certificates"}
+		}
 		return nil, &PublicError{"enable HTTPS certificates in the Tailscale admin console"}
 	}
 	s := &pluginv1.NetworkAccessStatus{State: "connected", Hostname: hostname}
@@ -194,8 +204,8 @@ func Run(ctx context.Context, host Host, config Config, publish func(*pluginv1.N
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	return runOverlay(ctx, host, config, publish, identity, func(info *runtimehost.HostInfo) overlay {
-		return &tsnetOverlay{Server: &tsnet.Server{Hostname: Hostname(config, info), Store: StateStore{host}, NoLocalState: true,
-			AuthKey: config.AuthKey, AdvertiseTags: config.Tags, UserLogf: func(string, ...any) {}, Logf: func(string, ...any) {}}}
+		return &tsnetOverlay{Server: &tsnet.Server{Hostname: Hostname(config, info), Store: CoordinatorStateStore(host, config.coordinatorURL()), NoLocalState: true,
+			ControlURL: config.coordinatorURL(), AuthKey: config.AuthKey, AdvertiseTags: config.Tags, UserLogf: func(string, ...any) {}, Logf: func(string, ...any) {}}}
 	}, ticker.C)
 }
 
@@ -333,7 +343,7 @@ func runOverlay(ctx context.Context, host Host, config Config, publish func(*plu
 			closeServers()
 			s := &pluginv1.NetworkAccessStatus{State: "connecting"}
 			if loginError {
-				s.State, s.Error = "error", "Tailscale enrollment failed; check the auth key and network connectivity"
+				s.State, s.Error = "error", "network enrollment failed; check the selected control server, auth key and network connectivity"
 			}
 			if st.AuthURL != "" {
 				s.State, s.AuthUrl, s.Error = "awaiting_authorization", st.AuthURL, ""
@@ -344,7 +354,7 @@ func runOverlay(ctx context.Context, host Host, config Config, publish func(*plu
 			publish(s)
 		} else {
 			loginError = false
-			s, err := connectedStatus(info, st)
+			s, err := connectedStatus(config, info, st)
 			if err != nil {
 				return err
 			}
@@ -359,7 +369,7 @@ func runOverlay(ctx context.Context, host Host, config Config, publish func(*plu
 				// issuance and listener setup are still in progress.
 				publish(&pluginv1.NetworkAccessStatus{State: "connecting", Hostname: s.Hostname, Addresses: s.Addresses})
 				call, cancel := context.WithTimeout(ctx, 2*time.Minute)
-				_, _, certErr := srv.CertPair(call, s.Hostname)
+				certErr := config.prepareCertificate(call, srv, s.Hostname)
 				cancel()
 				if ctx.Err() != nil {
 					return ctx.Err()
@@ -375,7 +385,7 @@ func runOverlay(ctx context.Context, host Host, config Config, publish func(*plu
 				}
 				retryDelay = 15 * time.Second
 				for _, l := range info.Listeners {
-					tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: certificateFor(ctx, srv, s.Hostname)}
+					tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: config.certificateFor(ctx, srv, s.Hostname)}
 					ln, err := srv.ListenTLS(ctx, fmt.Sprintf(":%d", listenerPort(l)), tlsConfig)
 					if err != nil {
 						return &PublicError{"cannot open all overlay listeners; reconnect to retry"}

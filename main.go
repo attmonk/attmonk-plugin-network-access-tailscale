@@ -21,7 +21,7 @@ import (
 
 //go:embed manifest.json
 var manifestJSON []byte
-var version = "0.1.0"
+var version string
 
 type plugin struct {
 	runtimedefault.Server
@@ -146,7 +146,7 @@ func (p *plugin) currentProvider() *tailscale.Provider {
 func main() {
 	// Enrollment is controlled only by the encrypted Silo configuration.
 	// Do not inherit daemon credentials or forced re-enrollment from the host.
-	for _, key := range []string{"TS_AUTHKEY", "TS_CLIENT_SECRET", "TS_CLIENT_ID", "TS_ID_TOKEN", "TS_AUDIENCE", "TS_CONTROL_URL", "TSNET_FORCE_LOGIN"} {
+	for _, key := range []string{"TS_AUTHKEY", "TS_AUTH_KEY", "TS_CLIENT_SECRET", "TS_CLIENT_ID", "TS_ID_TOKEN", "TS_AUDIENCE", "TS_CONTROL_URL", "TSNET_FORCE_LOGIN"} {
 		_ = os.Unsetenv(key)
 	}
 	// Disable diagnostic uploads as well as both tsnet log callbacks. Auth

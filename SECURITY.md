@@ -1,7 +1,3 @@
-# Security Policy
+# Security
 
-Please do not report security vulnerabilities in a public issue.
-
-Use GitHub's private vulnerability reporting for this repository:
-
-https://github.com/Silo-Community/silo-plugin-tailscale/security/advisories/new
+Report suspected vulnerabilities through the repository’s private vulnerability reporting page. Do not include private keys, enrollment credentials or server details in public issues.

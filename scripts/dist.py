@@ -13,8 +13,7 @@ import sys
 import tempfile
 import zipfile
 
-PLATFORMS = (("linux", "amd64"), ("linux", "arm64"), ("darwin", "arm64"),
-             ("freebsd", "amd64"), ("freebsd", "arm64"))
+PLATFORMS = (("linux", "amd64"), ("linux", "arm64"), ("darwin", "arm64"))
 ARCHIVE_TIME = (1980, 1, 1, 0, 0, 0)
 ARCHIVE_FILES = {"plugin", "manifest.json", "LICENSE", "LICENSE.tailscale", "THIRD_PARTY_NOTICES.txt"}
 
@@ -52,7 +51,7 @@ def notices(root, environment):
         if not entry:
             continue
         name, module_version, directory = entry.split("|", 2)
-        if name == "github.com/Silo-Community/silo-plugin-tailscale":
+        if name == "github.com/attmonk/attmonk-plugin-network-access-tailscale":
             continue
         files = [p for p in Path(directory).iterdir() if p.is_file()
                  and p.name.upper().startswith(("LICENSE", "COPYING", "NOTICE", "COPYRIGHT"))]
@@ -131,7 +130,7 @@ def build_dist(root, version):
             manifest["checksum"] = hashlib.sha256(data).hexdigest()
             manifest_bytes = (json.dumps(manifest, indent=2) + "\n").encode()
             (platform / "manifest.json").write_bytes(manifest_bytes)
-            archive = staging / f"silo-plugin-tailscale-{version}-{goos}-{goarch}.zip"
+            archive = staging / f"tailscale-{version}-{goos}-{goarch}.zip"
             write_archive(archive, {
                 "plugin": data,
                 "manifest.json": manifest_bytes,

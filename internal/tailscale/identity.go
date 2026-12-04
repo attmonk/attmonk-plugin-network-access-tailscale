@@ -13,6 +13,7 @@ import (
 	pluginv1 "github.com/Silo-Server/silo-plugin-sdk/pkg/pluginproto/silo/plugin/v1"
 	"tailscale.com/client/local"
 	"tailscale.com/client/tailscale/apitype"
+	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/net/tsaddr"
 	"tailscale.com/tailcfg"
@@ -256,7 +257,11 @@ func parseGrant(raw tailcfg.RawMessage) (pluginv1.AuthManagedRole, bool) {
 // IDs are not documented as unique across control planes (such as Headscale).
 func subjectPrefix(controlURL string) string {
 	if parsed, err := url.Parse(controlURL); err == nil && parsed.Host != "" {
-		return strings.ToLower(parsed.Host) + "|"
+		// Retain Tailscale's established namespace; private controllers use the full origin.
+		if strings.EqualFold(strings.TrimSuffix(controlURL, "/"), ipn.DefaultControlURL) {
+			return strings.ToLower(parsed.Host) + "|"
+		}
+		return strings.ToLower(parsed.Scheme+"://"+parsed.Host) + "|"
 	}
 	return strings.ToLower(controlURL) + "|"
 }

@@ -3,6 +3,8 @@ package tailscale
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"time"
 
 	"tailscale.com/ipn"
@@ -13,6 +15,26 @@ import (
 type StateStore struct{ Host Host }
 
 var _ ipn.StateStore = StateStore{}
+
+// CoordinatorStateStore keeps node keys, profiles and ACME state with the
+// coordinator that issued them, including when an administrator switches back.
+func CoordinatorStateStore(host Host, controlURL string) ipn.StateStore {
+	digest := sha256.Sum256([]byte(controlURL))
+	return coordinatorStore{StateStore: StateStore{host}, prefix: "coordinator/" + hex.EncodeToString(digest[:]) + "/"}
+}
+
+type coordinatorStore struct {
+	ipn.StateStore
+	prefix string
+}
+
+func (s coordinatorStore) ReadState(key ipn.StateKey) ([]byte, error) {
+	return s.StateStore.ReadState(ipn.StateKey(s.prefix + string(key)))
+}
+
+func (s coordinatorStore) WriteState(key ipn.StateKey, value []byte) error {
+	return s.StateStore.WriteState(ipn.StateKey(s.prefix+string(key)), value)
+}
 
 // The host cannot delete a key or distinguish nil from an empty byte slice.
 // A versioned envelope preserves both states without exposing either to tsnet.

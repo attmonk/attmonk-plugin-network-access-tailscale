@@ -8,11 +8,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sync"
 	"testing"
 	"time"
 
 	pluginv1 "github.com/Silo-Server/silo-plugin-sdk/pkg/pluginproto/silo/plugin/v1"
+	publicconfig "github.com/Silo-Server/silo-plugin-sdk/pkg/pluginsdk/config"
 	"github.com/Silo-Server/silo-plugin-sdk/pkg/pluginsdk/manifest"
 	sdkruntime "github.com/Silo-Server/silo-plugin-sdk/pkg/pluginsdk/runtime"
 	"github.com/hashicorp/go-hclog"
@@ -31,7 +33,13 @@ func TestManifest(t *testing.T) {
 		t.Fatal("missing provider descriptor")
 	}
 	fields := m.GlobalConfigSchema[0].AdminForm.Fields
-	if fields[1].Key != "auth_key" || !fields[1].Secret || fields[1].Control != pluginv1.AdminFormControl_ADMIN_FORM_CONTROL_PASSWORD {
+	var authKey *pluginv1.AdminFormField
+	for _, field := range fields {
+		if field.Key == "auth_key" {
+			authKey = field
+		}
+	}
+	if authKey == nil || !authKey.Secret || authKey.Control != pluginv1.AdminFormControl_ADMIN_FORM_CONTROL_PASSWORD {
 		t.Fatal("auth key is not secret")
 	}
 	if !manifest.AuthProviderUsesNetworkIdentity(m.Capabilities[1]) {
@@ -42,6 +50,88 @@ func TestManifest(t *testing.T) {
 			t.Fatal("Funnel is still offered")
 		}
 	}
+}
+
+func TestControlServerFormAndSchema(t *testing.T) {
+	m, err := manifest.Load(manifestJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manifest.ValidateCatalogPresentation(m, "https://github.com/attmonk/attmonk-plugin-network-access-tailscale"); err != nil {
+		t.Fatal(err)
+	}
+	fields := map[string]*pluginv1.AdminFormField{}
+	for _, field := range m.GlobalConfigSchema[0].AdminForm.Fields {
+		fields[field.Key] = field
+	}
+	for _, key := range []string{"control_server_type", "control_server_url", "enrollment_method", "certificate_mode", "tls_certificate", "tls_private_key"} {
+		if fields[key] == nil {
+			t.Fatalf("native form missing %s", key)
+		}
+	}
+	if len(fields["control_server_url"].ShowWhen) != 1 || fields["control_server_url"].ShowWhen[0].Field != "control_server_type" || len(fields["control_server_url"].ShowWhen[0].Equals) != 1 || fields["control_server_url"].ShowWhen[0].Equals[0] != "headscale" {
+		t.Fatal("control URL must be shown only for Headscale")
+	}
+	if !fields["tls_private_key"].Secret || !fields["tls_private_key"].Multiline || len(fields["tls_private_key"].ShowWhen) != 2 {
+		t.Fatal("private key must be a conditional multiline secret")
+	}
+	for _, tt := range []struct {
+		name  string
+		value map[string]any
+		valid bool
+	}{
+		{"Tailscale defaults", map[string]any{"control_server_type": "tailscale", "enrollment_method": "browser"}, true},
+		{"Headscale URL required", map[string]any{"control_server_type": "headscale", "certificate_mode": "automatic"}, false},
+		{"Headscale automatic", map[string]any{"control_server_type": "headscale", "control_server_url": "https://headscale.example.test", "certificate_mode": "automatic"}, true},
+		{"Headscale supplied needs credentials", map[string]any{"control_server_type": "headscale", "control_server_url": "https://headscale.example.test", "certificate_mode": "supplied"}, false},
+		{"auth key required", map[string]any{"enrollment_method": "auth_key"}, false},
+		{"auth key accepted", map[string]any{"enrollment_method": "auth_key", "auth_key": "tskey-auth-fixture"}, true},
+		{"auth key rejects whitespace", map[string]any{"enrollment_method": "auth_key", "auth_key": "key with spaces"}, false},
+		{"browser ignores saved key", map[string]any{"control_server_type": "tailscale", "enrollment_method": "browser", "auth_key": ""}, true},
+		{"Tailscale ignores hidden certificate settings", map[string]any{"control_server_type": "tailscale", "certificate_mode": "supplied", "tls_private_key": "", "tls_certificate": ""}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := publicconfig.ValidateManifestGlobalValue(m, "tailscale", tt.value); (err == nil) != tt.valid {
+				t.Fatalf("schema accepted=%v, want %v: %v", err == nil, tt.valid, err)
+			}
+		})
+	}
+	t.Run("Headscale URL save validation", func(t *testing.T) {
+		for _, tt := range []struct {
+			url   string
+			valid bool
+		}{
+			{"https://headscale.example.test", true},
+			{"https://HEADSCALE.example.test:443/", true},
+			{"https://[2001:db8::1]:8443", true},
+			{"http://127.0.0.1:8080", true},
+			{"http://localhost:8080/", true},
+			{"http://[::1]:8080", true},
+			{"not-a-url", false},
+			{"http://headscale.example.test", false},
+			{"https://user:secret@headscale.example.test", false},
+			{"https://headscale.example.test/control", false},
+			{"https://headscale.example.test?key=secret", false},
+			{"https://headscale.example.test#fragment", false},
+			{"https://headscale.example.test:0", false},
+			{"https://headscale.example.test:65536", false},
+			{"https://[::::]", false},
+		} {
+			t.Run(tt.url, func(t *testing.T) {
+				value := map[string]any{"control_server_type": "headscale", "control_server_url": tt.url, "certificate_mode": "automatic"}
+				if err := publicconfig.ValidateManifestGlobalValue(m, "tailscale", value); (err == nil) != tt.valid {
+					t.Fatalf("save accepted=%v, want %v: %v", err == nil, tt.valid, err)
+				}
+				pattern := fields["control_server_url"].GetValidation().GetPattern()
+				if pattern == "" || regexp.MustCompile(pattern).MatchString(tt.url) != tt.valid {
+					t.Fatalf("native form URL validation differs from save validation")
+				}
+			})
+		}
+		if err := publicconfig.ValidateManifestGlobalValue(m, "tailscale", map[string]any{"control_server_type": "tailscale", "control_server_url": "ignored hidden setting"}); err != nil {
+			t.Fatalf("hidden Headscale URL blocked Tailscale save: %v", err)
+		}
+	})
 }
 
 // The process serves sign-in on the services Silo calls for the "network"

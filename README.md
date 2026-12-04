@@ -1,49 +1,47 @@
-# Tailscale for Silo
+# Tailscale & Headscale for Silo
 
-Access Silo over HTTPS through your Tailscale network. No separate Tailscale daemon or port forwarding required.
+Private HTTPS access to Silo through Tailscale or an existing Headscale control server. Uses Silo’s settings forms, encrypted configuration and network-access controls.
 
-## Setup
+## Configure
 
-Requires a Silo server with network-access plugin support, with MagicDNS and HTTPS certificates enabled in Tailscale.
+Install **Tailscale & Headscale** from the ATTMonk catalog. Disable the community Tailscale plugin before enabling this one: Silo runs one enabled provider for the `tailscale` network at a time. This plugin has a separate identity and requires its own enrollment.
 
-1. Install **Tailscale** from the plugin catalog in Silo (enable **Include approved community plugins** in plugin settings). To install manually instead, download `plugin-<os>-<arch>` from a [release](https://github.com/Silo-Community/silo-plugin-tailscale/releases) and [verify its signature](docs/DEVELOPMENT.md#releases), or [build the plugin](docs/DEVELOPMENT.md#build-and-verify) and extract the ZIP, then upload the `plugin` executable.
-2. Enable the plugin, choose a hostname, and optionally enter a Tailscale auth key.
-3. Save, then select **Connect** in **Settings > Network Access**. Sign in if prompted.
-4. Open the reported HTTPS URL from a device running Tailscale. Silo apps with server discovery find a server whose hostname is `silo` on their own; for another hostname, type just that name. Check the hostname in the reported URL: if an older `silo` machine is still in your tailnet (for example after a reinstall), the new node is named `silo-1`, and apps probing `silo` reach the old one. Remove the stale machine in the Tailscale admin console. Turn **Discovery** off to keep port 80 closed.
+1. Choose **Control server type**:
+   - **Tailscale** uses the standard service. Enable MagicDNS and HTTPS certificates in Tailscale.
+   - **Headscale** reveals a required **Headscale server URL**, such as `https://headscale.example.com`. The URL must be an origin without credentials or a path. HTTP is accepted only on loopback addresses.
+2. Choose **Enrollment method**:
+   - **Approve in browser**: connect, then open the authorization link for each host.
+   - **Auth key**: enter a Tailscale auth key or Headscale pre-auth key. Use a reusable key when enrolling proxy nodes.
+3. For Headscale, choose **Silo HTTPS certificates**:
+   - **Supply certificate and key** works with stable Headscale. Paste the certificate chain, leaf first, and its matching unencrypted PEM private key. The certificate must cover each node’s assigned MagicDNS hostname; a wildcard can cover the server and its proxies. Use a chain trusted by viewing devices. Replace supplied certificates before they expire.
+   - **Automatic from Headscale** requires a control server configured to issue node certificates. Stable Headscale 0.29.8 does not provide that path; use supplied certificates with it.
+4. Save configuration, then connect under **Network Access**. Use the reported HTTPS address from devices joined to the same network.
 
-## Sign in with Tailscale
+The supplied certificate is for Silo’s private-network addresses, separate from the Headscale control server’s own HTTPS certificate. The API host and every proxy must trust the control server’s certificate through their normal system CA configuration.
 
-People whose device reaches Silo over Tailscale can sign in as the device's owner, with no password: a TV signed in to Tailscale gets a "Continue as" button. Turn it on under **Settings > Sign-in > Network sign-in** in Silo (Silo with network identity sign-in support is required).
+Keep the hostname `silo` for name-based discovery. Tags and access policy are managed by the selected control server. Discovery optionally opens port 80 for a redirect to the node’s HTTPS address; it never proxies plaintext requests to Silo.
 
-- **Who can sign in.** By default, anyone whose untagged device reaches the Silo node, including people you share the node with. Set **Who can sign in** to *Only people granted siloserver.org/cap/silo* to require a grant. Tagged devices never sign in this way.
-- **Roles.** A grant in your tailnet policy sets the Silo role:
+## Network sign-in
 
-  ```hujson
-  "grants": [
-    {"src": ["group:family-admins"], "dst": ["tag:silo"],
-     "app": {"siloserver.org/cap/silo": [{"role": "admin"}]}},
-    {"src": ["autogroup:member", "autogroup:shared"], "dst": ["tag:silo"],
-     "app": {"siloserver.org/cap/silo": [{"role": "user"}]}}
-  ]
-  ```
+Enable network sign-in in Silo’s Sign-in settings. **Who can sign in** and **Subnet routers** control eligibility. A `siloserver.org/cap/silo` app grant can set a user or admin role on either control server. See the [Silo sign-in guide](https://siloserver.org/docs/tailscale-sign-in) for policy examples and shared-device behavior.
 
-  `{"role":"admin"}` makes someone a Silo admin; `{"role":"user"}` (or `{}`) a regular user. Any other value, such as `{"role":"Admin"}` or a misspelled key, grants nothing. A person's role is the highest any of their devices is granted, because a Silo account has one role: a grant that depends on the device (posture or source) decides which devices can sign in, not which role a device gets. Without a grant the role is left to Silo, so removing someone's admin grant does not demote them: grant `{"role":"user"}` instead. Anyone who can edit the tailnet policy can make themselves a Silo admin. When an account also signs in through Silo's main sign-in provider (OIDC or LDAP), that provider sets its role instead.
-- **Removal.** Someone removed from the tailnet, or whose share is revoked, can no longer reach Silo, and Silo signs their sessions out at its next access re-check.
-- **Shared devices.** Everyone using a device signs in as whoever signed that device in to Tailscale, with that person's role, and can link that person's identity to their own Silo account. Sign shared TVs in to Tailscale as someone without an admin grant; Silo profiles keep the household's watching apart.
-- **Relays.** A device that forwards other people's traffic to Silo under its own Tailscale address (a reverse proxy, Tailscale Serve or Funnel on another machine, a NAT or Docker host) would make everyone behind it look like its owner. Requests that carry forwarding headers (`X-Forwarded-For`, `Forwarded`, `Via`, Tailscale Serve's headers) get no "Continue as" button. A plain TCP forwarder or NAT shows none: tag every device that relays traffic to Silo.
-- **Subnet routers.** A subnet router signs in as its owner like any other device. Machines on the LAN behind it reach Silo with their own LAN addresses, which Tailscale matches to no one, so they get no "Continue as". If one of your routers rewrites forwarded LAN traffic to its own Tailscale address, set **Subnet routers** to **Cannot sign in**. Exit nodes are not affected.
+Changing control servers selects a separate encrypted node-state store and sign-in namespace. Switching back reuses that coordinator’s saved identity. Changing an enrollment key does not replace an already-enrolled node.
 
-Funnel (public internet access) was removed: Silo is reachable only from your tailnet. An install that had it on stops answering publicly at the first start of this version.
+## Build and verify
 
-[Developer documentation](docs/DEVELOPMENT.md)
+Requires Go 1.27.4+, Python 3 and Docker for the stable Headscale fixture.
 
-## Community maintenance
+```sh
+make check
+python3 scripts/check-headscale.py
+make audit
+make dist
+```
 
-This is an approved community plugin maintained in the
-[`Silo-Community`](https://github.com/Silo-Community) organization by
-[ironicbadger](https://github.com/ironicbadger). Use
-[GitHub Issues](https://github.com/Silo-Community/silo-plugin-tailscale/issues)
-for support and bug reports. Security reports should follow
-[`SECURITY.md`](SECURITY.md).
+The fixture creates disposable users and credentials and removes its container afterwards. It verifies stable Headscale enrollment, HTTPS, proxying and policy-granted peer sign-in without using a production tailnet.
 
-Licensed under the [MIT License](LICENSE).
+Release archives and raw binaries are built for Linux amd64/arm64 and macOS arm64. [Development notes](docs/DEVELOPMENT.md).
+
+## Upstream
+
+Derived from [Silo Community’s Tailscale plugin](https://github.com/Silo-Community/silo-plugin-tailscale/tree/e6a936ccdc21bedf1de6e56f2f13a28c7e9d9359), imported from that source snapshot. Upstream copyright and the [MIT license](LICENSE) are preserved. Tailscale dependency licenses are included in release archives.

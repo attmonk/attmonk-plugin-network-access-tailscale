@@ -1,6 +1,7 @@
 package tailscale
 
 import (
+	"crypto/tls"
 	"fmt"
 	"regexp"
 	"strings"
@@ -12,8 +13,12 @@ import (
 )
 
 type Config struct {
-	HostnamePrefix, AuthKey string
-	Tags                    []string
+	HostnamePrefix, AuthKey           string
+	ControlServerType, ControlURL     string
+	EnrollmentMethod, CertificateMode string
+	CertificatePEM, PrivateKeyPEM     string
+	certificate                       *tls.Certificate
+	Tags                              []string
 	// SignInAccess is who may sign in to Silo with their tailnet identity:
 	// SignInAnyone or SignInPolicy.
 	SignInAccess string
@@ -56,6 +61,18 @@ func ParseConfig(entries []*pluginv1.ConfigEntry) (Config, error) {
 				return c, fmt.Errorf("configuration fields must be strings")
 			}
 			switch key {
+			case "control_server_type":
+				c.ControlServerType = value.GetStringValue()
+			case "control_server_url":
+				c.ControlURL = value.GetStringValue()
+			case "enrollment_method":
+				c.EnrollmentMethod = value.GetStringValue()
+			case "certificate_mode":
+				c.CertificateMode = value.GetStringValue()
+			case "tls_certificate":
+				c.CertificatePEM = value.GetStringValue()
+			case "tls_private_key":
+				c.PrivateKeyPEM = value.GetStringValue()
 			case "hostname_prefix":
 				c.HostnamePrefix = value.GetStringValue()
 			case "auth_key":
@@ -111,10 +128,7 @@ func ParseConfig(entries []*pluginv1.ConfigEntry) (Config, error) {
 	if !prefixPattern.MatchString(c.HostnamePrefix) {
 		return c, fmt.Errorf("hostname must be 1–32 lowercase letters, digits or internal hyphens")
 	}
-	if c.AuthKey != "" && (!strings.HasPrefix(c.AuthKey, "tskey-auth-") || strings.ContainsAny(c.AuthKey, " \r\n\t")) {
-		return c, fmt.Errorf("auth key must be a Tailscale auth key")
-	}
-	return c, nil
+	return validateControlConfig(c)
 }
 
 func Hostname(c Config, info *runtimehost.HostInfo) string {

@@ -1,5 +1,5 @@
 .PHONY: prepare build test vet check audit dist
-VERSION ?= 0.1.0
+VERSION ?= $(shell python3 -c 'import json; print(json.load(open("manifest.json"))["version"])')
 GOFLAGS := "-modfile=$(CURDIR)/.build/go.mod" -mod=readonly -buildvcs=false
 GOWORK := off
 export GOFLAGS GOWORK
