@@ -1,6 +1,6 @@
 module github.com/attmonk/attmonk-plugin-network-access-tailscale
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/Silo-Server/silo-plugin-sdk v0.44.0
