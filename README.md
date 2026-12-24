@@ -29,7 +29,7 @@ Changing control servers selects a separate encrypted node-state store and sign-
 
 ## Build and verify
 
-Requires Go 1.27.4+, Python 3 and Docker for the stable Headscale fixture.
+Requires Go 1.27.5+, Python 3 and Docker for the stable Headscale fixture.
 
 ```sh
 make check
